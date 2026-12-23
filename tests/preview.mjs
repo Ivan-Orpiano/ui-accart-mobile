@@ -1,4 +1,4 @@
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
@@ -64,6 +64,10 @@ try {
   await see('Available now')
   await page.waitForTimeout(500)
   await shot('home')
+  await expect(page.getByRole('button', { name: /^(Play|Pause) carousel$/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Shop Electronics' })).toBeInViewport()
+  await click('Slide 1')
+  await expect(page.getByRole('button', { name: 'Shop Fashion' })).toBeInViewport()
   await click('View Cotton shirt')
   await click('Increase quantity')
   await click('Add to cart')

@@ -4,7 +4,12 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { createGateway } from '../server/gateway.mjs'
-import { createClient, AUTH, SETTINGS, CHECKOUT } from '../src/client.ts'
+import { createClient } from '../src/api/client.ts'
+import { createAuthApi } from '../src/api/auth.ts'
+import { createAccountApi } from '../src/api/account.ts'
+import { createPrivacyApi } from '../src/api/privacy.ts'
+import { createSecurityApi } from '../src/api/security.ts'
+import { createCheckoutApi } from '../src/api/checkout.ts'
 const url = (port) => 'http://127.0.0.1:' + port
 const mail = url(28025) + '/api/v1'
 test('AcCart mobile session, Settings, checkout and cancellation against Spring', async (t) => {
@@ -25,10 +30,10 @@ test('AcCart mobile session, Settings, checkout and cancellation against Spring'
     },
   }
   const base = url(gateway.address().port)
-  const api = createClient(base, vault)
+  const api = createAuthApi(createClient(base, vault))
   const email = 'accart-mobile-' + randomUUID() + '@example.test',
     password = 'Test-' + randomUUID()
-  await api.publicRequest(AUTH + '/register', { fullName: 'Mobile Tester', email, password })
+  await api.register({ fullName: 'Mobile Tester', email, password })
   let token
   for (let i = 0; i < 20 && !token; i++) {
     const search = await fetch(mail + '/search?query=' + encodeURIComponent('to:' + email))
@@ -39,7 +44,7 @@ test('AcCart mobile session, Settings, checkout and cancellation against Spring'
     } else await new Promise((resolve) => setTimeout(resolve, 500))
   }
   assert.ok(token, 'Verification link did not arrive')
-  await api.publicRequest(AUTH + '/verify-email', { password, token })
+  await api.verifyEmail(token, password)
   await api.login({ email, password })
   assert.ok(handle)
   const first = handle
@@ -47,10 +52,11 @@ test('AcCart mobile session, Settings, checkout and cancellation against Spring'
   await restored.restore()
   assert.ok(handle && handle !== first)
   assert.equal(restored.snapshot().user?.email, email)
-  const profile = await restored.request(SETTINGS + '/profile', 'PUT', {
-    fullName: 'New Name',
-    photoUrl: null,
-  })
+  const account = createAccountApi(restored)
+  const privacy = createPrivacyApi(restored)
+  const security = createSecurityApi(restored)
+  const checkouts = createCheckoutApi(restored)
+  const profile = await account.saveProfile('New Name', null)
   assert.equal(profile.fullName, 'New Name')
   const addr = {
     name: 'Mobile Tester',
@@ -61,36 +67,28 @@ test('AcCart mobile session, Settings, checkout and cancellation against Spring'
     postalCode: '1000',
     country: 'PH',
   }
-  const saved = await restored.request(SETTINGS + '/addresses', 'POST', addr)
+  const saved = await account.addAddress(addr)
   assert.equal(saved.defaultShipping, true)
-  const preferences = await restored.request(SETTINGS + '/preferences/appearance', 'PUT', {
-    theme: 'DARK',
-  })
+  const preferences = await account.setTheme('DARK')
   assert.equal(preferences.theme, 'DARK')
-  const policy = await restored.publicRequest(SETTINGS + '/privacy/policy')
-  const consent = await restored.request(SETTINGS + '/privacy/consents/analytics', 'PUT', {
-    granted: true,
-    policyVersion: policy.version,
-  })
+  const policy = await privacy.policy()
+  const consent = await privacy.changeConsent('analytics', true, policy.version)
   assert.equal(consent.analytics, true)
-  await restored.request(SETTINGS + '/privacy/consents/analytics', 'PUT', { granted: false })
-  assert.ok((await restored.request(SETTINGS + '/security/sessions')).some((s) => s.current))
+  await privacy.changeConsent('analytics', false, policy.version)
+  assert.ok((await security.sessions()).some((s) => s.current))
   const body = {
     currency: 'PHP',
     paymentMethod: 'COD',
     shippingAddress: addr,
     items: [{ productId: 'SKU-1', quantity: 2 }],
   }
-  const checkout = await restored.request(CHECKOUT, 'POST', body)
+  const checkout = await checkouts.save(body)
   assert.equal(checkout.status, 'PENDING')
   assert.equal(checkout.subtotal, 599.9)
-  assert.equal((await restored.request(CHECKOUT + '?page=0&size=20')).totalElements, 1)
-  assert.equal((await restored.request(CHECKOUT + '/' + checkout.id)).id, checkout.id)
-  assert.equal(
-    (await restored.request(CHECKOUT + '/' + checkout.id + '/cancel', 'PATCH')).status,
-    'CANCELLED',
-  )
-  await restored.request(SETTINGS + '/addresses/' + saved.id, 'DELETE')
+  assert.equal((await checkouts.list(0)).totalElements, 1)
+  assert.equal((await checkouts.details(checkout.id)).id, checkout.id)
+  assert.equal((await checkouts.cancel(checkout.id)).status, 'CANCELLED')
+  await account.deleteAddress(saved.id)
   await restored.logout()
   assert.equal(handle, null)
   assert.equal(restored.snapshot().status, 'ready')
