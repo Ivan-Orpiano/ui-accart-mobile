@@ -1,0 +1,5 @@
+services:
+  setting-service:
+    image: accart-settings-setting-service:latest
+  auth-service:
+    image: accart-settings-auth-service:latest
