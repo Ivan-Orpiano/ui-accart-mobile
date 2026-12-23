@@ -1,0 +1,5 @@
+services:
+  checkout-service:
+    image: accart-checkout-checkout-service:latest
+    environment:
+      SPRING_PROFILES_ACTIVE: local
